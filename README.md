@@ -12,6 +12,12 @@ npm run dev
 
 It runs on port 5190. The carto-dev-editor toolbar is injected in dev only (Copy for `src/strings.js`, Style for `src/style.css`, Tunables for `src/config.js`).
 
+## Deploy
+
+Pushing to `main` builds and deploys to GitHub Pages (`.github/workflows/deploy.yml`): https://peterincan95.github.io/elevation-ridgelines/
+
+The dev editor is a local linked package (`../carto-dev-editor`). Only the dev server loads it, so the workflow removes it from `package.json` before installing, and builds never need it.
+
 ## How it works
 
 - **Data:** AWS Terrain Tiles (Terrarium PNGs, zoom 0–15, no key). Each tile is decoded to metres (`R×256 + G + B/256 − 32768`) and cached (`src/tiles.js`). The tile zoom is picked so one elevation texel spans about `sampleSpacing` CSS px, so profiles are sampled to suit the rows rather than the screen. While a tile loads, its four children (shrunk) or its nearest loaded ancestor (enlarged) stand in. Tile 0/0/0 is always kept.
