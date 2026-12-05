@@ -1,0 +1,15 @@
+{
+  "name": "elevation-ridgelines",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "carto-dev-editor": "file:../carto-dev-editor",
+    "vite": "^8.4.1"
+  }
+}

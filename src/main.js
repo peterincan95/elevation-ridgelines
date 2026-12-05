@@ -1,0 +1,440 @@
+import "./style.css";
+import { CONFIG } from "./config.js";
+import { STRINGS } from "./strings.js";
+import { COLORMAPS } from "./colormaps.js";
+import { TileStore, TILE } from "./tiles.js";
+import { Renderer } from "./renderer.js";
+import { buildControls } from "./controls.js";
+
+const MAX_ELEVATION = 8900; // metres; sets how far below a pixel to look for rows that reach it
+
+const canvas = document.getElementById("map");
+const view = { ...lonLatToWorld(CONFIG.initialView.lon, CONFIG.initialView.lat), zoom: CONFIG.initialView.zoom };
+
+let renderer;
+try {
+  renderer = new Renderer(canvas);
+} catch (err) {
+  console.error(err);
+  document.body.classList.add("no-webgl");
+  document.getElementById("attribution").textContent = STRINGS.errors.webgl;
+}
+
+const tiles = new TileStore(() => {
+  mosaic.stale = true;
+  requestRender();
+});
+// Slots: the tiles the mosaic texture holds now
+const mosaic = { key: "", tz: 0, x0: 0, y0: 0, cols: 0, rows: 0, slots: [], stale: true };
+let rampId = null;
+let rampReverse = null;
+let background = "#000000";
+
+const controls = buildControls(document.getElementById("ramp-picker"), requestRender);
+
+function applyStrings() {
+  document.title = STRINGS.pageTitle;
+  document.getElementById("attribution").textContent = renderer ? STRINGS.attribution : STRINGS.errors.webgl;
+  controls.refresh();
+}
+applyStrings();
+
+// ---- View maths (Web Mercator world units: x, y in 0–1, y down) ----
+
+function lonLatToWorld(lon, lat) {
+  const s = Math.sin((Math.max(-85, Math.min(85, lat)) * Math.PI) / 180);
+  return { cx: (lon + 180) / 360, cy: 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI) };
+}
+
+const cssScale = () => TILE * 2 ** view.zoom; // CSS px per world unit
+
+function screenToWorld(x, y) {
+  const s = cssScale();
+  return [view.cx + (x - innerWidth / 2) / s, view.cy + (y - innerHeight / 2) / s];
+}
+
+function clampView() {
+  view.zoom = Math.min(CONFIG.maxZoom, Math.max(CONFIG.minZoom, view.zoom));
+  view.cy = Math.min(1, Math.max(0, view.cy));
+  view.cx -= Math.floor(view.cx);
+}
+
+function zoomAbout(x, y, dz) {
+  const [wx, wy] = screenToWorld(x, y);
+  view.zoom += dz;
+  clampView();
+  const s = cssScale();
+  view.cx = wx - (x - innerWidth / 2) / s;
+  view.cy = wy - (y - innerHeight / 2) / s;
+  clampView();
+  requestRender();
+}
+
+// ---- Interaction ----
+
+// Dragging follows the pointer exactly; letting go keeps the map gliding with the release
+// velocity, slowing exponentially (CONFIG.panInertia). Wheel and double-click zooms set a target
+// that the zoom eases toward (CONFIG.zoomSmoothing), anchored at the cursor.
+const motion = {
+  velocity: [0, 0], // CSS px per second, while gliding
+  samples: [], // recent pointer positions { t, x, y } for the release velocity
+  zoomTarget: null, // { zoom, x, y } while a zoom is easing
+  last: 0,
+};
+
+const pointers = new Map();
+canvas.addEventListener("pointerdown", (e) => {
+  if (document.body.dataset.devEditorMode && !e.altKey) return;
+  canvas.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  motion.velocity = [0, 0];
+  motion.samples = [{ t: e.timeStamp, x: e.clientX, y: e.clientY }];
+  canvas.classList.add("dragging");
+});
+canvas.addEventListener("pointermove", (e) => {
+  const p = pointers.get(e.pointerId);
+  if (!p) return;
+  panBy(e.clientX - p.x, e.clientY - p.y);
+  p.x = e.clientX;
+  p.y = e.clientY;
+  motion.samples.push({ t: e.timeStamp, x: e.clientX, y: e.clientY });
+  while (motion.samples.length > 2 && e.timeStamp - motion.samples[0].t > 100) motion.samples.shift();
+});
+const endDrag = (e) => {
+  if (!pointers.delete(e.pointerId)) return;
+  if (!pointers.size) canvas.classList.remove("dragging");
+  const first = motion.samples[0];
+  const last = motion.samples.at(-1);
+  // Only glide if the pointer was still moving when it let go
+  if (e.type === "pointerup" && first && last && last.t > first.t && e.timeStamp - last.t < 60) {
+    const dt = (last.t - first.t) / 1000;
+    motion.velocity = [(last.x - first.x) / dt, (last.y - first.y) / dt];
+    motion.last = performance.now();
+    requestRender();
+  }
+  motion.samples = [];
+};
+canvas.addEventListener("pointerup", endDrag);
+canvas.addEventListener("pointercancel", endDrag);
+
+canvas.addEventListener(
+  "wheel",
+  (e) => {
+    e.preventDefault();
+    const lines = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
+    zoomTo(e.clientX, e.clientY, -e.deltaY * lines * CONFIG.zoomPerWheel);
+  },
+  { passive: false },
+);
+
+canvas.addEventListener("dblclick", (e) => zoomTo(e.clientX, e.clientY, e.shiftKey ? -1 : 1));
+
+function panBy(dx, dy) {
+  const s = cssScale();
+  view.cx -= dx / s;
+  view.cy -= dy / s;
+  clampView();
+  requestRender();
+}
+
+/** Ease the zoom by dz levels about screen point x, y (adds to a zoom already under way). */
+function zoomTo(x, y, dz) {
+  const from = motion.zoomTarget?.zoom ?? view.zoom;
+  const zoom = Math.min(CONFIG.maxZoom, Math.max(CONFIG.minZoom, from + dz));
+  if (CONFIG.zoomSmoothing <= 0) {
+    zoomAbout(x, y, zoom - view.zoom);
+    return;
+  }
+  if (!motion.zoomTarget) motion.last = performance.now();
+  motion.zoomTarget = { zoom, x, y };
+  requestRender();
+}
+
+/** Advance glides and eased zooms to now. Returns true while anything is still moving. */
+function stepMotion() {
+  const now = performance.now();
+  const dt = Math.min(now - motion.last, 50) / 1000;
+  motion.last = now;
+  let moving = false;
+
+  const [vx, vy] = motion.velocity;
+  if (vx || vy) {
+    panBy(vx * dt, vy * dt);
+    const decay = CONFIG.panInertia > 0 ? Math.exp(-dt / CONFIG.panInertia) : 0;
+    motion.velocity = [vx * decay, vy * decay];
+    if (Math.hypot(vx, vy) * decay < 8) motion.velocity = [0, 0];
+    else moving = true;
+  }
+
+  const z = motion.zoomTarget;
+  if (z) {
+    const left = z.zoom - view.zoom;
+    if (Math.abs(left) < 0.002) {
+      zoomAbout(z.x, z.y, left);
+      motion.zoomTarget = null;
+    } else {
+      zoomAbout(z.x, z.y, left * (1 - Math.exp(-dt / CONFIG.zoomSmoothing)));
+      moving = true;
+    }
+  }
+  return moving;
+}
+
+// The canvas must map 1:1 onto screen pixels: if the browser stretches it even slightly, the
+// 1–2 px ridge lines split across pixel rows in bands. Fractional scaling (e.g. 125%) makes
+// innerWidth × devicePixelRatio non-integer, so ask the browser for the exact device size.
+const deviceSize = { w: 0, h: 0 };
+const guessDeviceSize = () => {
+  deviceSize.w = Math.round(canvas.clientWidth * devicePixelRatio);
+  deviceSize.h = Math.round(canvas.clientHeight * devicePixelRatio);
+};
+guessDeviceSize(); // until the observer reports
+const sizeObserver = new ResizeObserver(([entry]) => {
+  const box = entry.devicePixelContentBoxSize?.[0];
+  if (box) {
+    deviceSize.w = box.inlineSize;
+    deviceSize.h = box.blockSize;
+  } else {
+    guessDeviceSize();
+  }
+  requestRender();
+});
+try {
+  sizeObserver.observe(canvas, { box: "device-pixel-content-box" });
+} catch {
+  sizeObserver.observe(canvas);
+}
+
+// ---- Frame ----
+
+let frameQueued = false;
+function requestRender() {
+  if (frameQueued || !renderer) return;
+  frameQueued = true;
+  requestAnimationFrame(frame);
+}
+
+function frame() {
+  frameQueued = false;
+  if (!deviceSize.w) return;
+  if (stepMotion()) requestRender();
+  const W = deviceSize.w;
+  const H = deviceSize.h;
+  const ratio = W / canvas.clientWidth;
+  renderer.resize(W, H);
+
+  // Rows: anchored to Mercator y. Level n has rows 2^-n apart; the next level's rows sit in between.
+  const sCss = cssScale();
+  const sDev = sCss * ratio;
+  const shown = updateRowLevel(Math.log2(sCss / CONFIG.rowSpacing));
+  const n = Math.floor(shown);
+  const fade = smoothstep(0, 1, shown - n);
+  const half = 2 ** -(n + 1);
+  const k0 = Math.floor(view.cy / half);
+  const halfPx = half * sDev;
+
+  // Height is tied to row spacing, so a peak at the reference elevation reaches the same number of rows at any zoom
+  const pxPerM = (CONFIG.heightReach * CONFIG.rowSpacing * ratio) / CONFIG.referenceElevation;
+  const basePx = CONFIG.baseThickness * ratio;
+  const maxH = basePx + MAX_ELEVATION * pxPerM;
+
+  // Elevation tiles at the zoom where one texel spans about sampleSpacing CSS px
+  const tz = Math.max(0, Math.min(CONFIG.tileMaxZoom, Math.round(view.zoom - Math.log2(CONFIG.sampleSpacing))));
+  updateMosaic(tz, sCss, maxH / ratio);
+
+  updateRamp();
+
+  const tilesAcross = 2 ** tz;
+  renderer.draw({
+    centerTex: [(view.cx * tilesAcross - mosaic.x0) * TILE, (view.cy * tilesAcross - mosaic.y0) * TILE],
+    texPerPx: (TILE * tilesAcross) / sDev,
+    halfPx,
+    centerRow: view.cy / half - k0,
+    parity: ((k0 % 2) + 2) % 2,
+    fade,
+    pxPerM,
+    basePx,
+    maxH,
+    sea: CONFIG.seaLevel,
+    colorMax: CONFIG.colorMaxElevation,
+    gamma: CONFIG.colorGamma,
+    reverse: CONFIG.reverseColormap,
+    bg: hexToRgb(background),
+    shadowStrength: CONFIG.shadowStrength,
+    shadowPx: CONFIG.shadowSize * ratio,
+  });
+}
+
+/**
+ * Which row level to show. Every row of a level is drawn at full height, so a still view never
+ * has half-grown rows. When the zoom crosses into another level, the shown level eases there
+ * over CONFIG.levelTransition seconds: zooming in, the new in-between rows rise from flat;
+ * zooming out, they sink away. Returns the shown level: n + how far the next level's rows have risen.
+ */
+const rowLevel = { target: null, shown: 0, last: 0 };
+function updateRowLevel(level) {
+  const now = performance.now();
+  if (rowLevel.target === null) {
+    rowLevel.target = rowLevel.shown = Math.round(level);
+  }
+  // A little hysteresis, so resting near a boundary doesn't flip back and forth
+  if (Math.abs(level - rowLevel.target) > 0.55) rowLevel.target = Math.round(level);
+
+  const gap = rowLevel.target - rowLevel.shown;
+  if (gap !== 0) {
+    // Big jumps (fast zooms) only animate the last level
+    if (Math.abs(gap) > 1) rowLevel.shown = rowLevel.target - Math.sign(gap);
+    const dt = Math.min(now - rowLevel.last, 50) / 1000;
+    const step = dt / Math.max(CONFIG.levelTransition, 0.01);
+    const left = rowLevel.target - rowLevel.shown;
+    rowLevel.shown = Math.abs(left) <= step ? rowLevel.target : rowLevel.shown + Math.sign(left) * step;
+    if (rowLevel.shown !== rowLevel.target) requestRender();
+  }
+  rowLevel.last = now;
+  return rowLevel.shown;
+}
+
+/** Keep the mosaic texture covering the view (plus room below for tall rows) with tiles at zoom tz. */
+function updateMosaic(tz, sCss, maxHCss) {
+  const across = 2 ** tz;
+  const left = view.cx - innerWidth / 2 / sCss;
+  const right = view.cx + innerWidth / 2 / sCss;
+  const top = view.cy - innerHeight / 2 / sCss;
+  const bottom = view.cy + (innerHeight / 2 + maxHCss) / sCss;
+  const pad = 4 / TILE; // spline taps reach a couple of texels sideways
+  const x0 = Math.floor(left * across - pad);
+  const x1 = Math.floor(right * across + pad);
+  const y0 = Math.max(0, Math.floor(top * across));
+  const y1 = Math.min(across - 1, Math.floor(bottom * across));
+  const cols = x1 - x0 + 1;
+  const rows = Math.max(1, y1 - y0 + 1);
+  const max = Math.floor(renderer.maxTextureSize / TILE);
+  if (cols > max || rows > max) return;
+
+  const key = `${tz}/${x0}/${y0}/${cols}/${rows}`;
+  if (key !== mosaic.key) {
+    renderer.allocMosaic(cols, rows);
+    Object.assign(mosaic, { key, tz, x0, y0, cols, rows, stale: true });
+    mosaic.slots = [];
+    const want = [];
+    const cx = view.cx * across;
+    const cy = view.cy * across;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const x = (((x0 + c) % across) + across) % across;
+        const y = y0 + r;
+        mosaic.slots.push({ c, r, x, y, state: "empty" });
+        want.push({ z: tz, x, y, priority: Math.hypot(x0 + c + 0.5 - cx, y + 0.5 - cy) });
+      }
+    }
+    tiles.want(want);
+  }
+
+  if (!mosaic.stale) return;
+  mosaic.stale = false;
+  for (const slot of mosaic.slots) {
+    if (slot.state === "exact") continue;
+    const res = tiles.resolve(tz, slot.x, slot.y);
+    if (!res) {
+      if (slot.state === "empty") renderer.putTile(slot.c, slot.r, EMPTY);
+      slot.state = "blank";
+      continue;
+    }
+    renderer.putTile(slot.c, slot.r, res.data);
+    slot.state = res.exact ? "exact" : "standin";
+  }
+}
+const EMPTY = new Float32Array(TILE * TILE).fill(-32768);
+
+function updateRamp() {
+  if (rampId === CONFIG.colormap && rampReverse === CONFIG.reverseColormap) return;
+  const map = COLORMAPS.find((m) => m.id === CONFIG.colormap) ?? COLORMAPS[0];
+  renderer.setRamp(map.stops);
+  // The background is the ramp's lowest colour, so row bases (0 m) melt into it
+  background = `#${CONFIG.reverseColormap ? map.stops.slice(-6) : map.stops.slice(0, 6)}`;
+  document.documentElement.style.setProperty("--bg", background);
+  rampId = CONFIG.colormap;
+  rampReverse = CONFIG.reverseColormap;
+  controls.refresh();
+}
+
+function smoothstep(a, b, x) {
+  const t = Math.min(1, Math.max(0, (x - a) / Math.max(b - a, 1e-6)));
+  return t * t * (3 - 2 * t);
+}
+
+function hexToRgb(hex) {
+  const v = parseInt(hex.replace("#", ""), 16);
+  return [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255];
+}
+
+requestRender();
+
+// Dev only: the in-app editor
+if (import.meta.env.DEV) {
+  // Console handle for debugging: __ridgelines.go(lon, lat, zoom)
+  window.__ridgelines = {
+    view,
+    CONFIG,
+    render: requestRender,
+    // Draw now and show a device-px crop enlarged in an overlay (click it to close)
+    magnify(x, y, w = 160, h = 120, scale = 5) {
+      frame();
+      const gl = renderer.gl;
+      const px = new Uint8Array(4 * w * h);
+      gl.readPixels(x, canvas.height - y - h, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      const img = new ImageData(w, h);
+      for (let r = 0; r < h; r++) img.data.set(px.subarray((h - 1 - r) * w * 4, (h - r) * w * 4), r * w * 4);
+      const c = document.createElement("canvas");
+      c.width = w;
+      c.height = h;
+      c.getContext("2d").putImageData(img, 0, 0);
+      Object.assign(c.style, { position: "fixed", left: "0", top: "0", width: `${w * scale}px`, height: `${h * scale}px`, imageRendering: "pixelated", zIndex: 99 });
+      c.onclick = () => c.remove();
+      document.body.append(c);
+    },
+    // Draw now and return the luminance of one device-px column (top to bottom), for checking rows
+    column(x) {
+      frame();
+      const gl = renderer.gl;
+      const h = canvas.height;
+      const px = new Uint8Array(4 * h);
+      gl.readPixels(Math.round(x), 0, 1, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      const out = [];
+      for (let y = h - 1; y >= 0; y--) out.push(Math.round((px[y * 4] + px[y * 4 + 1] + px[y * 4 + 2]) / 3));
+      return out;
+    },
+    go(lon, lat, zoom) {
+      Object.assign(view, lonLatToWorld(lon, lat), { zoom });
+      motion.velocity = [0, 0];
+      motion.zoomTarget = null;
+      clampView();
+      requestRender();
+    },
+  };
+  import("carto-dev-editor").then(({ editor }) => {
+    editor.register("config", {
+      refresh: () => {
+        applyStrings();
+        requestRender();
+      },
+      fields: {
+        "CONFIG.colormap": { type: "select", options: COLORMAPS.map((m) => ({ value: m.id, label: `${m.library} · ${m.name}` })) },
+        "CONFIG.tileUrl": false,
+        "CONFIG.rowSpacing": { min: 3, max: 30, step: 0.5 },
+        "CONFIG.heightReach": { min: 0.25, max: 8, step: 0.05 },
+        "CONFIG.referenceElevation": { min: 500, max: 9000, step: 100 },
+        "CONFIG.colorMaxElevation": { min: 200, max: 9000, step: 100 },
+        "CONFIG.colorGamma": { min: 0.2, max: 3, step: 0.05 },
+        "CONFIG.sampleSpacing": { min: 1, max: 16, step: 0.5 },
+        "CONFIG.baseThickness": { min: 0, max: 6, step: 0.1 },
+        "CONFIG.panInertia": { min: 0, max: 1.5, step: 0.05, unit: "s" },
+        "CONFIG.zoomSmoothing": { min: 0, max: 0.6, step: 0.01, unit: "s" },
+        "CONFIG.zoomPerWheel": { min: 0.0005, max: 0.01, step: 0.0005 },
+        "CONFIG.levelTransition": { min: 0, max: 1.5, step: 0.05, unit: "s" },
+        "CONFIG.shadowSize": { min: 0.5, max: 20, step: 0.5 },
+        "CONFIG.seaLevel": { min: -200, max: 500, step: 1 },
+      },
+    });
+  });
+}

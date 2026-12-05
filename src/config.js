@@ -1,0 +1,40 @@
+// Everything that shapes the map. Read at draw time, so live edits show on the next frame.
+export const CONFIG = {
+  // Data
+  tileUrl: "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png", // AWS Terrain Tiles, Terrarium encoding
+  tileMaxZoom: 15, // deepest zoom the tile set has
+  tileCacheSize: 160, // decoded tiles kept in memory
+  maxRequests: 8, // tile requests in flight at once
+
+  // View
+  initialView: {
+    lon: 0,  // degrees
+    lat: 0,  // degrees
+    zoom: 3,
+  },
+  minZoom: 0.5,
+  maxZoom: 16,
+  panInertia: 0.2,  // seconds for a flung pan to slow to about a third of its speed; 0 turns it off
+  zoomSmoothing: 0.12, // seconds for wheel and double-click zooms to mostly catch up; 0 is instant
+  zoomPerWheel: 0.002, // zoom levels per pixel of wheel scroll
+
+  // Ridgelines
+  rowSpacing: 12, // CSS px between rows; varies from 0.7× to 1.4× this as you zoom through a level
+  heightReach: 7,    // rows a peak at the reference elevation rises above its own baseline
+  referenceElevation: 6000, // metres
+  baseThickness: 5,   // CSS px of fill under every land row, so coasts end in a clean edge
+  sampleSpacing: 4, // CSS px per elevation sample along a row; larger is smoother
+  seaLevel: -25, // metres; rows break below this
+  levelTransition: 0.3, // seconds for rows to rise or sink when the zoom crosses into another level
+
+  // Colour
+  colormap: "cmocean/haline",
+  reverseColormap: false,
+  colorMaxElevation: 5000, // metres at the top of the ramp
+  colorGamma: 1,   // under 1 brings more colour to low ground
+  // The background is the ramp's lowest colour (set in main.js), so row bases blend into it
+
+  // Shading
+  shadowStrength: 0.55, // 0–1 darkening cast just above each ridge onto the rows behind
+  shadowSize: 5, // CSS px
+};

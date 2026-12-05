@@ -1,0 +1,61 @@
+# elevation-ridgelines
+
+A global elevation map drawn as stacked ridgelines, like a "joy plot". Pan and zoom anywhere, and the rows resample as you go.
+
+```powershell
+npm install
+```
+
+```powershell
+npm run dev
+```
+
+It runs on port 5190. The carto-dev-editor toolbar is injected in dev only (Copy for `src/strings.js`, Style for `src/style.css`, Tunables for `src/config.js`).
+
+## How it works
+
+- **Data:** AWS Terrain Tiles (Terrarium PNGs, zoom 0–15, no key). Each tile is decoded to metres (`R×256 + G + B/256 − 32768`) and cached (`src/tiles.js`). The tile zoom is picked so one elevation texel spans about `sampleSpacing` CSS px, so profiles are sampled to suit the rows rather than the screen. While a tile loads, its four children (shrunk) or its nearest loaded ancestor (enlarged) stand in. Tile 0/0/0 is always kept.
+- **Mosaic:** the tiles covering the view, plus room below for tall rows, go into one float texture (R16F). It's only rebuilt when the set of tiles changes, so panning within it costs nothing.
+- **Rows** are fixed in Web Mercator y. At level *n*, rows are 2⁻ⁿ world units apart; the level shown is the one nearest to `rowSpacing` px, so spacing stays within 0.7–1.4× of it. Every row of the shown level is full height, so a still view never has half-grown rows (which read as doubled lines). When the zoom crosses into another level, the next level's in-between rows rise from flat (or sink away) over `levelTransition` seconds.
+- **Height** is tied to row spacing: a peak at `referenceElevation` reaches `heightReach` rows at any zoom.
+- **Drawing** (`src/shaders.js`) works out each pixel in one fragment shader. A row with baseline *b* fills from *b* up to *b − height(x)*. Rows lower on screen are nearer and cover the ones behind, so each pixel walks the rows below it, nearest first, compositing front to back. Along x the profile is a cubic B-spline (the smoothing step). Colour comes from how high the pixel sits above its row's baseline, through the colormap. Each crest casts a soft shadow onto the rows behind. Rows break where the profile drops below `seaLevel`, with an antialiased edge.
+
+- **Canvas size** comes from a `ResizeObserver` on `device-pixel-content-box`, so canvas pixels match screen pixels exactly. At fractional display scaling (e.g. 125%), rounding `innerWidth × devicePixelRatio` can come out a pixel off, and the browser then stretches the canvas, splitting thin rows into doubled lines.
+
+- **Motion:** dragging follows the pointer exactly. Letting go keeps the map gliding at the release speed, slowing exponentially (`panInertia`). Wheel and double-click zooms set a target that the zoom eases toward about the cursor (`zoomSmoothing`); wheel steps add to a zoom already under way.
+
+## Debugging
+
+In dev, the console has `__ridgelines`: `go(lon, lat, zoom)` jumps there, `CONFIG` is live (call `render()` after changing it), `column(x)` returns one column of device pixels as brightness, and `magnify(x, y)` shows an enlarged crop of the render (click it to close).
+
+## Colormaps
+
+`src/colormaps.js` is generated from [cmocean](https://matplotlib.org/cmocean/) and [Scientific colour maps](https://www.fabiocrameri.ch/colourmaps/) (both MIT), 64 stops each, leaving out cyclic and categorical maps. To rebuild:
+
+```powershell
+python -m pip install --target $env:TEMP\cmpkgs --no-deps cmocean cmcrameri
+```
+
+```powershell
+python scripts/build-colormaps.py $env:TEMP\cmpkgs
+```
+
+## Known limits
+
+- Land below sea level (Dead Sea, Caspian shore, parts of the Netherlands) reads as sea.
+- Web Mercator stretches high latitudes at low zoom.
+- Terrain Tiles need source attribution; `STRINGS.attribution` is a placeholder.
+
+## Files
+
+```
+src/main.js        view, interaction, frame loop, mosaic upkeep, dev-editor registration
+src/tiles.js       tile fetch, decode, cache, stand-ins
+src/renderer.js    WebGL2 setup, textures, uniforms
+src/shaders.js     the ridgeline fragment shader
+src/controls.js    colour ramp swatch and list
+src/config.js      every tunable value
+src/strings.js     all copy (placeholders)
+src/colormaps.js   generated colormap data
+scripts/build-colormaps.py
+```
