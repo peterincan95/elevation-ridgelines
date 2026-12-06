@@ -82,31 +82,101 @@ const motion = {
   last: 0,
 };
 
+// All pointers down act as one gesture: the map pans with their midpoint and, with two or more,
+// zooms with their spread (pinch), anchored at the midpoint. Whenever a finger is added or lifted
+// the reference is re-taken, so the map never jumps. On touch, a double tap zooms in and a
+// two-finger tap zooms out.
+const TAP_MOVE = 10; // CSS px a tap may drift
+const TAP_TIME = 300; // ms a tap may last, and the most between the two taps of a double tap
+
 const pointers = new Map();
+const gesture = {
+  ref: null, // { x, y, spread } of the pointers at the last event
+  multi: false, // more than one pointer was down at some point in this gesture
+  start: null, // { t, x, y } of the first pointer down
+  travel: 0, // how far the midpoint has moved, CSS px
+  maxPointers: 0,
+  lastTap: null, // { t, x, y } of the last single tap, for double taps
+  lastType: "mouse",
+};
+
+function pointerCentroid() {
+  let x = 0;
+  let y = 0;
+  for (const p of pointers.values()) {
+    x += p.x;
+    y += p.y;
+  }
+  x /= pointers.size;
+  y /= pointers.size;
+  let spread = 0;
+  for (const p of pointers.values()) spread += Math.hypot(p.x - x, p.y - y);
+  return { x, y, spread: spread / pointers.size };
+}
+
 canvas.addEventListener("pointerdown", (e) => {
   if (document.body.dataset.devEditorMode && !e.altKey) return;
   canvas.setPointerCapture(e.pointerId);
+  gesture.lastType = e.pointerType;
+  if (!pointers.size) {
+    gesture.multi = false;
+    gesture.start = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+    gesture.travel = 0;
+    gesture.maxPointers = 0;
+  }
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  gesture.maxPointers = Math.max(gesture.maxPointers, pointers.size);
+  if (pointers.size > 1) gesture.multi = true;
+  gesture.ref = pointerCentroid();
   motion.velocity = [0, 0];
-  motion.samples = [{ t: e.timeStamp, x: e.clientX, y: e.clientY }];
+  motion.zoomTarget = null;
+  motion.samples = [{ t: e.timeStamp, x: gesture.ref.x, y: gesture.ref.y }];
   canvas.classList.add("dragging");
 });
+
 canvas.addEventListener("pointermove", (e) => {
   const p = pointers.get(e.pointerId);
   if (!p) return;
-  panBy(e.clientX - p.x, e.clientY - p.y);
   p.x = e.clientX;
   p.y = e.clientY;
-  motion.samples.push({ t: e.timeStamp, x: e.clientX, y: e.clientY });
+  const c = pointerCentroid();
+  const ref = gesture.ref;
+  gesture.travel += Math.hypot(c.x - ref.x, c.y - ref.y);
+  panBy(c.x - ref.x, c.y - ref.y);
+  if (pointers.size > 1 && ref.spread > 0 && c.spread > 0) {
+    zoomAbout(c.x, c.y, Math.log2(c.spread / ref.spread));
+    gesture.travel += Math.abs(c.spread - ref.spread);
+  }
+  gesture.ref = c;
+  motion.samples.push({ t: e.timeStamp, x: c.x, y: c.y });
   while (motion.samples.length > 2 && e.timeStamp - motion.samples[0].t > 100) motion.samples.shift();
 });
+
 const endDrag = (e) => {
-  if (!pointers.delete(e.pointerId)) return;
-  if (!pointers.size) canvas.classList.remove("dragging");
+  if (!pointers.has(e.pointerId)) return;
+  const lifted = pointerCentroid();
+  pointers.delete(e.pointerId);
+  if (pointers.size) {
+    // Carry on with the fingers still down, from where they are now
+    gesture.ref = pointerCentroid();
+    motion.samples = [{ t: e.timeStamp, x: gesture.ref.x, y: gesture.ref.y }];
+    return;
+  }
+  canvas.classList.remove("dragging");
+  const isTap =
+    e.type === "pointerup" &&
+    e.pointerType !== "mouse" &&
+    gesture.travel < TAP_MOVE &&
+    e.timeStamp - gesture.start.t < TAP_TIME;
+  if (isTap) onTap(e, lifted);
   const first = motion.samples[0];
   const last = motion.samples.at(-1);
-  // Only glide if the pointer was still moving when it let go
-  if (e.type === "pointerup" && first && last && last.t > first.t && e.timeStamp - last.t < 60) {
+  // Only glide after a one-finger drag that was still moving when it let go (after a pinch,
+  // fingers lift at slightly different times and would give a spurious fling)
+  if (
+    e.type === "pointerup" && !gesture.multi && !isTap &&
+    first && last && last.t > first.t && e.timeStamp - last.t < 60
+  ) {
     const dt = (last.t - first.t) / 1000;
     motion.velocity = [(last.x - first.x) / dt, (last.y - first.y) / dt];
     motion.last = performance.now();
@@ -116,6 +186,24 @@ const endDrag = (e) => {
 };
 canvas.addEventListener("pointerup", endDrag);
 canvas.addEventListener("pointercancel", endDrag);
+
+function onTap(e, at) {
+  if (gesture.maxPointers >= 2) {
+    zoomTo(at.x, at.y, -1);
+    gesture.lastTap = null;
+    return;
+  }
+  const prev = gesture.lastTap;
+  if (prev && e.timeStamp - prev.t < TAP_TIME && Math.hypot(at.x - prev.x, at.y - prev.y) < 30) {
+    zoomTo(at.x, at.y, 1);
+    gesture.lastTap = null;
+  } else {
+    gesture.lastTap = { t: e.timeStamp, x: at.x, y: at.y };
+  }
+}
+
+// Safari's own pinch gestures would zoom the whole page (and the controls with it)
+document.addEventListener("gesturestart", (e) => e.preventDefault());
 
 canvas.addEventListener(
   "wheel",
@@ -127,7 +215,10 @@ canvas.addEventListener(
   { passive: false },
 );
 
-canvas.addEventListener("dblclick", (e) => zoomTo(e.clientX, e.clientY, e.shiftKey ? -1 : 1));
+canvas.addEventListener("dblclick", (e) => {
+  if (gesture.lastType !== "mouse") return; // touch double taps are handled in onTap
+  zoomTo(e.clientX, e.clientY, e.shiftKey ? -1 : 1);
+});
 
 function panBy(dx, dy) {
   const s = cssScale();

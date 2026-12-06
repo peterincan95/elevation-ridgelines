@@ -28,7 +28,7 @@ The dev editor is a local linked package (`../carto-dev-editor`). Only the dev s
 
 - **Canvas size** comes from a `ResizeObserver` on `device-pixel-content-box`, so canvas pixels match screen pixels exactly. At fractional display scaling (e.g. 125%), rounding `innerWidth × devicePixelRatio` can come out a pixel off, and the browser then stretches the canvas, splitting thin rows into doubled lines.
 
-- **Motion:** dragging follows the pointer exactly. Letting go keeps the map gliding at the release speed, slowing exponentially (`panInertia`). Wheel and double-click zooms set a target that the zoom eases toward about the cursor (`zoomSmoothing`); wheel steps add to a zoom already under way.
+- **Motion:** dragging follows the pointer exactly. Letting go keeps the map gliding at the release speed, slowing exponentially (`panInertia`). Wheel and double-click zooms set a target that the zoom eases toward about the cursor (`zoomSmoothing`); wheel steps add to a zoom already under way. On touch, all fingers act as one gesture: the map pans with their midpoint and pinch-zooms with their spread, and lifting or adding a finger never makes it jump. Double tap zooms in, two-finger tap zooms out.
 
 ## Debugging
 
