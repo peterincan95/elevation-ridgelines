@@ -324,10 +324,13 @@ function frame() {
   const k0 = Math.floor(view.cy / half);
   const halfPx = half * sDev;
 
-  // Height is tied to row spacing, so a peak at the reference elevation reaches the same number of rows at any zoom
-  const pxPerM = (CONFIG.heightReach * CONFIG.rowSpacing * ratio) / CONFIG.referenceElevation;
+  // Height is tied to row spacing, so the top of the height scale reaches the same number of rows at any zoom
+  const sc = updateScale(sCss);
+  const pxPerM = (CONFIG.heightReach * CONFIG.rowSpacing * ratio) / sc.heightSpan;
   const basePx = CONFIG.baseThickness * ratio;
-  const maxH = basePx + MAX_ELEVATION * pxPerM;
+  // Dynamic scales cap how tall rows can get, so a peak just off screen can't tower over a flat view
+  const maxM = Math.max(0, Math.min(MAX_ELEVATION - sc.floor, CONFIG.heightMode === "dynamic" ? 2 * sc.heightSpan : Infinity));
+  const maxH = basePx + maxM * pxPerM;
 
   // Elevation tiles at the zoom where one texel spans about sampleSpacing CSS px
   const tz = Math.max(0, Math.min(CONFIG.tileMaxZoom, Math.round(view.zoom - Math.log2(CONFIG.sampleSpacing))));
@@ -347,7 +350,9 @@ function frame() {
     basePx,
     maxH,
     sea: CONFIG.seaLevel,
-    colorMax: CONFIG.colorMaxElevation,
+    floor: sc.floor,
+    maxM,
+    colorMax: sc.colorSpan,
     gamma: CONFIG.colorGamma,
     reverse: CONFIG.reverseColormap,
     bg: hexToRgb(background),
@@ -429,13 +434,111 @@ function updateMosaic(tz, sCss, maxHCss) {
     if (!res) {
       if (slot.state === "empty") renderer.putTile(slot.c, slot.r, EMPTY);
       slot.state = "blank";
+      slot.stats = null;
       continue;
     }
     renderer.putTile(slot.c, slot.r, res.data);
+    slot.stats = blockStats(res.data);
     slot.state = res.exact ? "exact" : "standin";
   }
 }
 const EMPTY = new Float32Array(TILE * TILE).fill(-32768);
+
+// ---- Height scale ----
+
+// Each mosaic slot keeps the lowest land and highest elevation in blocks of BLOCK × BLOCK texels,
+// so the range of what's on screen can be found each frame without touching every texel.
+const BLOCK = 16;
+const BLOCKS = TILE / BLOCK;
+
+function blockStats(data) {
+  const lo = new Float32Array(BLOCKS * BLOCKS).fill(Infinity); // lowest land (at or above seaLevel)
+  const hi = new Float32Array(BLOCKS * BLOCKS).fill(-Infinity);
+  for (let y = 0; y < TILE; y++) {
+    const row = (y / BLOCK) | 0;
+    for (let x = 0; x < TILE; x++) {
+      const e = data[y * TILE + x];
+      if (e < CONFIG.seaLevel) continue;
+      const b = row * BLOCKS + ((x / BLOCK) | 0);
+      if (e < lo[b]) lo[b] = e;
+      if (e > hi[b]) hi[b] = e;
+    }
+  }
+  return { lo, hi, sea: CONFIG.seaLevel };
+}
+
+/** Lowest land and highest elevation in the view, from the mosaic's block stats, or null if no land shows. */
+function viewRange(sCss) {
+  if (!mosaic.slots.length) return null;
+  const across = 2 ** mosaic.tz;
+  // View edges in block units, relative to the mosaic's top-left
+  const bx0 = Math.floor(((view.cx - innerWidth / 2 / sCss) * across - mosaic.x0) * BLOCKS);
+  const bx1 = Math.floor(((view.cx + innerWidth / 2 / sCss) * across - mosaic.x0) * BLOCKS);
+  const by0 = Math.floor(((view.cy - innerHeight / 2 / sCss) * across - mosaic.y0) * BLOCKS);
+  const by1 = Math.floor(((view.cy + innerHeight / 2 / sCss) * across - mosaic.y0) * BLOCKS);
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const slot of mosaic.slots) {
+    const st = slot.stats;
+    if (!st || st.sea !== CONFIG.seaLevel) continue;
+    const ox = slot.c * BLOCKS;
+    const oy = slot.r * BLOCKS;
+    const x0 = Math.max(bx0 - ox, 0);
+    const x1 = Math.min(bx1 - ox, BLOCKS - 1);
+    const y0 = Math.max(by0 - oy, 0);
+    const y1 = Math.min(by1 - oy, BLOCKS - 1);
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const b = y * BLOCKS + x;
+        if (st.lo[b] < lo) lo = st.lo[b];
+        if (st.hi[b] > hi) hi = st.hi[b];
+      }
+    }
+  }
+  return hi >= lo ? { lo, hi } : null;
+}
+
+/**
+ * The scale heights and colours are drawn at: elevation is measured up from `floor`, the height
+ * scale's top (heightReach rows) is `heightSpan` metres above it, and the ramp's top `colorSpan`.
+ * Global mode uses the fixed CONFIG values; dynamic mode fits the land in view. Either way the
+ * scale eases toward its target, so panning and switching modes don't jump.
+ */
+const scale = { floor: null, heightSpan: 0, colorSpan: 0, last: 0, range: null };
+function updateScale(sCss) {
+  let target;
+  if (CONFIG.heightMode === "dynamic") {
+    const r = viewRange(sCss);
+    if (r) scale.range = r; // over open sea, keep the last land's scale
+    const { lo, hi } = scale.range ?? { lo: CONFIG.seaLevel, hi: CONFIG.referenceElevation };
+    const span = Math.max(hi - lo, CONFIG.dynamicMinRange);
+    target = { floor: lo, heightSpan: span, colorSpan: span };
+  } else {
+    target = { floor: CONFIG.seaLevel, heightSpan: CONFIG.referenceElevation, colorSpan: CONFIG.colorMaxElevation };
+  }
+
+  const now = performance.now();
+  if (scale.floor === null || CONFIG.dynamicSmoothing <= 0) {
+    Object.assign(scale, target);
+  } else {
+    const dt = Math.min(now - scale.last, 50) / 1000;
+    const k = 1 - Math.exp(-dt / CONFIG.dynamicSmoothing);
+    let moving = false;
+    for (const key of ["floor", "heightSpan", "colorSpan"]) {
+      // Spans ease in log space, so stretching by 10× feels as smooth as shrinking by 10×
+      const isSpan = key !== "floor";
+      const cur = isSpan ? Math.log(scale[key]) : scale[key];
+      const tgt = isSpan ? Math.log(target[key]) : target[key];
+      const next = cur + (tgt - cur) * k;
+      const done = Math.abs(tgt - next) < (isSpan ? 0.002 : 0.5);
+      scale[key] = isSpan ? Math.exp(done ? tgt : next) : done ? tgt : next;
+      if (!done) moving = true;
+    }
+    if (moving) requestRender();
+  }
+  scale.last = now;
+  return scale;
+}
 
 function updateRamp() {
   if (rampId === CONFIG.colormap && rampReverse === CONFIG.reverseColormap) return;
@@ -467,6 +570,7 @@ if (import.meta.env.DEV) {
   window.__ridgelines = {
     view,
     CONFIG,
+    scale, // the height scale in use: { floor, heightSpan, colorSpan, range }
     render: requestRender,
     // Draw now and show a device-px crop enlarged in an overlay (click it to close)
     magnify(x, y, w = 160, h = 120, scale = 5) {
@@ -525,6 +629,9 @@ if (import.meta.env.DEV) {
         "CONFIG.levelTransition": { min: 0, max: 1.5, step: 0.05, unit: "s" },
         "CONFIG.shadowSize": { min: 0.5, max: 20, step: 0.5 },
         "CONFIG.seaLevel": { min: -200, max: 500, step: 1 },
+        "CONFIG.heightMode": { type: "select", options: ["global", "dynamic"].map((v) => ({ value: v, label: v })) },
+        "CONFIG.dynamicSmoothing": { min: 0, max: 2, step: 0.05, unit: "s" },
+        "CONFIG.dynamicMinRange": { min: 0, max: 2000, step: 10 },
       },
     });
   });

@@ -27,6 +27,14 @@ export const CONFIG = {
   seaLevel: -25, // metres; rows break below this
   levelTransition: 0.3, // seconds for rows to rise or sink when the zoom crosses into another level
 
+  // Height mode
+  // "global": heights and colours use the fixed scale above (referenceElevation, colorMaxElevation).
+  // "dynamic": the lowest land on screen sits at the baseline and the highest reaches heightReach
+  // rows and the top of the ramp, so the scale stretches to whatever is in view.
+  heightMode: "dynamic",
+  dynamicSmoothing: 0.4, // seconds for the dynamic scale to mostly catch up as the view changes
+  dynamicMinRange: 100, // metres; the dynamic scale never stretches a smaller range than this
+
   // Colour
   colormap: "cmocean/haline",
   reverseColormap: false,

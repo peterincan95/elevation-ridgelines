@@ -31,6 +31,8 @@ uniform float uPxPerM;
 uniform float uBasePx;
 uniform float uMaxH;          // tallest possible row, device px
 uniform float uSea;
+uniform float uFloor;         // metres at the baseline
+uniform float uMaxM;          // metres above uFloor that rows are capped at
 uniform float uColorMax;
 uniform float uGamma;
 uniform float uRampTexels;
@@ -90,7 +92,7 @@ void main() {
     vec2 el = elevation(tx, ty);
     if (el.y <= 0.0) continue;
 
-    float h = amp * (uBasePx + max(el.x - uSea, 0.0) * uPxPerM);
+    float h = amp * (uBasePx + clamp(el.x - uFloor, 0.0, uMaxM) * uPxPerM);
     float top = b - h;
     // Box-filtered top and bottom edges, so thin rows keep an even weight wherever they fall
     float cover = clamp(min(py + 0.5, b) - max(py - 0.5, top), 0.0, 1.0) * el.y;

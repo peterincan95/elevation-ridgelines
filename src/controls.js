@@ -10,7 +10,7 @@ export function buildControls(root, onChange) {
   root.innerHTML = `
     <button type="button" class="ramp-swatch" aria-haspopup="true" aria-expanded="false"></button>
     <div class="ramp-popover" hidden>
-      <label class="ramp-reverse">
+      <label class="ramp-reverse switch-row">
         <input type="checkbox" role="switch" />
         <span></span>
       </label>

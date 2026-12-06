@@ -87,6 +87,8 @@ export class Renderer {
     gl.uniform1f(U.uBasePx, u.basePx);
     gl.uniform1f(U.uMaxH, u.maxH);
     gl.uniform1f(U.uSea, u.sea);
+    gl.uniform1f(U.uFloor, u.floor);
+    gl.uniform1f(U.uMaxM, u.maxM);
     gl.uniform1f(U.uColorMax, u.colorMax);
     gl.uniform1f(U.uGamma, u.gamma);
     gl.uniform1f(U.uRampTexels, this.rampTexels);
