@@ -11,5 +11,8 @@
   "devDependencies": {
     "carto-dev-editor": "file:../carto-dev-editor",
     "vite": "^8.4.1"
+  },
+  "dependencies": {
+    "@fontsource/varela-round": "^5.3.1"
   }
 }

@@ -5,6 +5,7 @@ import { COLORMAPS } from "./colormaps.js";
 import { TileStore, TILE } from "./tiles.js";
 import { Renderer } from "./renderer.js";
 import { buildControls } from "./controls.js";
+import { createLabels } from "./labels.js";
 
 const MAX_ELEVATION = 8900; // metres; sets how far below a pixel to look for rows that reach it
 
@@ -31,9 +32,17 @@ let rampReverse = null;
 let background = "#000000";
 
 const controls = buildControls(document.getElementById("ramp-picker"), requestRender);
+const labels = createLabels(document.getElementById("labels"), requestRender);
+const labelsToggle = document.getElementById("labels-toggle");
+labelsToggle.addEventListener("change", () => {
+  CONFIG.labels = labelsToggle.checked;
+  requestRender();
+});
 
 function applyStrings() {
   document.title = STRINGS.pageTitle;
+  labelsToggle.nextElementSibling.textContent = STRINGS.labelsToggle;
+  labelsToggle.checked = CONFIG.labels;
   renderCredits();
   controls.refresh();
 }
@@ -379,6 +388,23 @@ function frame() {
     shadowStrength: CONFIG.shadowStrength,
     shadowPx: CONFIG.shadowSize * ratio,
   });
+
+  labels.draw({
+    view,
+    sCss,
+    ratio,
+    width: W,
+    height: H,
+    half,
+    fade,
+    pxPerM,
+    basePx,
+    floor: sc.floor,
+    maxM,
+    maxHCss: maxH / ratio,
+    background: hexToRgb(background),
+    sample: sampleElevation,
+  });
 }
 
 /**
@@ -455,14 +481,42 @@ function updateMosaic(tz, sCss, maxHCss) {
       if (slot.state === "empty") renderer.putTile(slot.c, slot.r, EMPTY);
       slot.state = "blank";
       slot.stats = null;
+      slot.data = null;
       continue;
     }
     renderer.putTile(slot.c, slot.r, res.data);
     slot.stats = blockStats(res.data);
+    slot.data = res.data;
     slot.state = res.exact ? "exact" : "standin";
   }
 }
 const EMPTY = new Float32Array(TILE * TILE).fill(-32768);
+
+/** Elevation at world x, y from the mosaic's tiles (bilinear, like the shader), or null where none is loaded. */
+function sampleElevation(wx, wy) {
+  const across = 2 ** mosaic.tz;
+  const tx = wx * across;
+  const ty = wy * across;
+  // The mosaic's columns run on past the antimeridian; bring tx into them
+  const col = Math.floor(tx) - mosaic.x0;
+  const cc = ((col % across) + across) % across;
+  if (cc >= mosaic.cols) return null;
+  const r = Math.floor(ty) - mosaic.y0;
+  if (r < 0 || r >= mosaic.rows) return null;
+  const data = mosaic.slots[r * mosaic.cols + cc]?.data;
+  if (!data) return null;
+  const px = Math.min(Math.max((tx - Math.floor(tx)) * TILE - 0.5, 0), TILE - 1);
+  const py = Math.min(Math.max((ty - Math.floor(ty)) * TILE - 0.5, 0), TILE - 1);
+  const x0 = Math.floor(px);
+  const y0 = Math.floor(py);
+  const x1 = Math.min(x0 + 1, TILE - 1);
+  const y1 = Math.min(y0 + 1, TILE - 1);
+  const fx = px - x0;
+  const fy = py - y0;
+  const a = data[y0 * TILE + x0] * (1 - fx) + data[y0 * TILE + x1] * fx;
+  const b = data[y1 * TILE + x0] * (1 - fx) + data[y1 * TILE + x1] * fx;
+  return a * (1 - fy) + b * fy;
+}
 
 // ---- Height scale ----
 
@@ -652,6 +706,15 @@ if (import.meta.env.DEV) {
         "CONFIG.heightMode": { type: "select", options: ["global", "dynamic"].map((v) => ({ value: v, label: v })) },
         "CONFIG.dynamicSmoothing": { min: 0, max: 2, step: 0.05, unit: "s" },
         "CONFIG.dynamicMinRange": { min: 0, max: 2000, step: 10 },
+        "CONFIG.labelZoomStart": { min: 0, max: 8, step: 0.1 },
+        "CONFIG.labelZoomPerRank": { min: 0.1, max: 2, step: 0.05 },
+        "CONFIG.labelFadeZooms": { min: 0, max: 2, step: 0.05 },
+        "CONFIG.labelFadeTime": { min: 0, max: 1, step: 0.05, unit: "s" },
+        "CONFIG.labelSizeMax": { min: 8, max: 28, step: 0.5 },
+        "CONFIG.labelSizeMin": { min: 8, max: 28, step: 0.5 },
+        "CONFIG.labelOffset": { min: -10, max: 30, step: 1 },
+        "CONFIG.labelPadding": { min: 0, max: 30, step: 1 },
+        "CONFIG.labelShadowBlur": { min: 0, max: 12, step: 0.5 },
       },
     });
   });

@@ -5,6 +5,7 @@ export const STRINGS = {
     label: "Color ramp", // the swatch's accessible name and tooltip, and the list's name
     reverse: "Reverse colors",
   },
+  labelsToggle: "Labels", // the checkbox that shows or hides the mountain labels
   colormapTypes: {
     sequential: "Sequential",
     diverging: "Diverging",

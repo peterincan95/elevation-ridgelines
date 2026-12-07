@@ -30,6 +30,8 @@ The dev editor is a local linked package (`../carto-dev-editor`). Only the dev s
 
 - **Motion:** dragging follows the pointer exactly. Letting go keeps the map gliding at the release speed, slowing exponentially (`panInertia`). Wheel and double-click zooms set a target that the zoom eases toward about the cursor (`zoomSmoothing`); wheel steps add to a zoom already under way. On touch, all fingers act as one gesture: the map pans with their midpoint and pinch-zooms with their spread, and lifting or adding a finger never makes it jump. Double tap zooms in, two-finger tap zooms out.
 
+- **Labels** (`src/labels.js`) name the mountains in `src/peaks.json` on a 2D canvas over the map. Each label hovers `labelOffset` px above the highest crest the ridgelines draw near its peak, worked out from the same elevations and height formula as the shader, so it rides up and down with the rows and the dynamic scale. Peaks appear by rank, fading in as you zoom (rank 1 from `labelZoomStart`, each later rank `labelZoomPerRank` levels after). They claim space in rank order, so a label that would collide with one already placed fades out until there's room. Text is white with a dark shadow when the ramp's lowest colour is dark, and inverted when it's light.
+
 ## Debugging
 
 In dev, the console has `__ridgelines`: `go(lon, lat, zoom)` jumps there, `CONFIG` is live (call `render()` after changing it), `column(x)` returns one column of device pixels as brightness, and `magnify(x, y)` shows an enlarged crop of the render (click it to close).
@@ -46,6 +48,16 @@ python -m pip install --target $env:TEMP\cmpkgs --no-deps cmocean cmcrameri
 python scripts/build-colormaps.py $env:TEMP\cmpkgs
 ```
 
+## Mountain labels
+
+`src/peaks.json` is built from Natural Earth elevation points (`data/Elev-Points-World` and `data/Elev-Points-CONUS`), keeping named mountains only. The World points are ranked by `scalerank`. Their `min_zoom` field is mostly empty and inconsistent, so it isn't used. The CONUS points have no rank, so they are rank 10 and appear last. To rebuild:
+
+```powershell
+python scripts/build-peaks.py
+```
+
+The labels use Varela Round (SIL Open Font License), bundled from the `@fontsource/varela-round` package so it's served from the site itself. `data/` holds the source shapefiles and is gitignored.
+
 ## Known limits
 
 - Land below sea level (Dead Sea, Caspian shore, parts of the Netherlands) reads as sea.
@@ -60,8 +72,11 @@ src/tiles.js       tile fetch, decode, cache, stand-ins
 src/renderer.js    WebGL2 setup, textures, uniforms
 src/shaders.js     the ridgeline fragment shader
 src/controls.js    colour ramp swatch and list
+src/labels.js      mountain labels: placement over crests, zoom fade, collisions
+src/peaks.json     generated peak data
 src/config.js      every tunable value
 src/strings.js     all copy (placeholders)
 src/colormaps.js   generated colormap data
 scripts/build-colormaps.py
+scripts/build-peaks.py
 ```

@@ -35,6 +35,18 @@ export const CONFIG = {
   dynamicSmoothing: 0.4, // seconds for the dynamic scale to mostly catch up as the view changes
   dynamicMinRange: 100, // metres; the dynamic scale never stretches a smaller range than this
 
+  // Mountain labels (src/peaks.json, built from data/ by scripts/build-peaks.py)
+  labels: false, // the labels checkbox starts in this state
+  labelZoomStart: 2.5, // zoom where rank-1 peaks (Everest) start to fade in
+  labelZoomPerRank: 0.8, // zoom levels between one rank appearing and the next; unranked CONUS peaks are rank 10
+  labelFadeZooms: 0.2, // zoom levels a label takes to fade in fully
+  labelFadeTime: 0.15, // seconds for a label to fade when it gains or loses room
+  labelSizeMax: 15, // CSS px, for rank 1
+  labelSizeMin: 11, // CSS px, for rank 10
+  labelOffset: 5, // CSS px between the crest and the label's baseline
+  labelPadding: 6, // CSS px kept clear around each label
+  labelShadowBlur: 4, // CSS px
+
   // Colour
   colormap: "cmocean/haline",
   reverseColormap: false,
