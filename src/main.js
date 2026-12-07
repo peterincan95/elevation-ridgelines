@@ -34,9 +34,29 @@ const controls = buildControls(document.getElementById("ramp-picker"), requestRe
 
 function applyStrings() {
   document.title = STRINGS.pageTitle;
-  document.getElementById("attribution").textContent = renderer ? STRINGS.attribution : STRINGS.errors.webgl;
+  renderCredits();
   controls.refresh();
 }
+
+/** The byline on its own line, then the data credits and the linked inspiration credit. */
+function renderCredits() {
+  const el = document.getElementById("attribution");
+  if (!renderer) {
+    el.textContent = STRINGS.errors.webgl;
+    return;
+  }
+  const c = STRINGS.credits;
+  const byline = document.createElement("span");
+  byline.className = "byline";
+  byline.textContent = c.byline;
+  const link = document.createElement("a");
+  link.href = c.inspiredUrl;
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.textContent = c.inspired;
+  el.replaceChildren(byline, `${c.data} `, link);
+}
+
 applyStrings();
 
 // ---- View maths (Web Mercator world units: x, y in 0–1, y down) ----

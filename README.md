@@ -50,7 +50,7 @@ python scripts/build-colormaps.py $env:TEMP\cmpkgs
 
 - Land below sea level (Dead Sea, Caspian shore, parts of the Netherlands) reads as sea.
 - Web Mercator stretches high latitudes at low zoom.
-- Terrain Tiles need source attribution; `STRINGS.attribution` is a placeholder.
+- Terrain Tiles need source attribution; `STRINGS.credits.data` is a short version worth checking against the Terrain Tiles docs.
 
 ## Files
 
