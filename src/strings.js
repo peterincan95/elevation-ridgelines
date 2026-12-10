@@ -6,6 +6,21 @@ export const STRINGS = {
     reverse: "Reverse colors",
   },
   labelsToggle: "Labels", // the checkbox that shows or hides the mountain labels
+  settings: {
+    label: "Settings", // the settings button's accessible name and tooltip, and the menu's name
+    mist: "Mist", // switch
+    mistStrength: "Mist strength", // slider
+    mistColor: "Mist color", // colour picker
+    tiltShift: "Tilt shift", // switch
+    tiltShiftStrength: "Blur strength", // slider: how much the far ridges blur
+    tiltShiftDistance: "Focus distance", // slider: how tall the sharp band in the middle is
+    vignette: "Vignette", // switch
+    vignetteStrength: "Vignette strength", // slider: how much the corners darken
+  },
+  capture: {
+    label: "Save image", // the camera button's accessible name and tooltip
+    fileName: "elevation-ridgelines", // the saved image's name, before the view's position and .png
+  },
   colormapTypes: {
     sequential: "Sequential",
     diverging: "Diverging",

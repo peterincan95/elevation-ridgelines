@@ -39,7 +39,8 @@ export function createLabels(canvas, requestRender) {
   /**
    * Draw the labels for this frame. `v` carries the view and the ridgeline geometry:
    * view, sCss, ratio, width/height (device px), half (row spacing, world units), fade,
-   * pxPerM, basePx, floor, maxM, maxHCss, background ([r, g, b] 0–1), and sample(wx, wy),
+   * pxPerM, basePx, floor, maxM, maxHCss, ground(yFrac) (the [r, g, b] 0–1 colour between ridges at
+   * that share of the screen height, 0 at the top), and sample(wx, wy),
    * which returns the elevation the ridgelines are drawn from, or null where none is loaded.
    */
   function draw(v) {
@@ -67,11 +68,6 @@ export function createLabels(canvas, requestRender) {
     const shown = [];
     let animating = false;
 
-    // Light text with a dark shadow on dark ramps, dark text with a light shadow on light ones
-    const dark = luminance(v.background) < 0.18; // where white and black text have equal contrast
-    const fill = dark ? "#ffffff" : "#141414";
-    const shadow = dark ? "rgba(0, 0, 0, 0.85)" : "rgba(255, 255, 255, 0.9)";
-
     for (const p of peaks) {
       const appear = CONFIG.labelZoomStart + (p.rank - 1) * CONFIG.labelZoomPerRank;
       const zoomAlpha = smoothstep(appear, appear + Math.max(CONFIG.labelFadeZooms, 1e-3), view.zoom);
@@ -79,11 +75,12 @@ export function createLabels(canvas, requestRender) {
       let fits = false;
       let x = 0;
       let y = 0;
+      let peakY = 0;
       if (zoomAlpha > 0) {
         let dx = p.wx - view.cx;
         dx -= Math.round(dx); // nearest copy across the antimeridian
         x = W / 2 + dx * sCss;
-        const peakY = H / 2 + (p.wy - view.cy) * sCss;
+        peakY = H / 2 + (p.wy - view.cy) * sCss;
         // Cheap cull before sampling: the peak must be on screen, or just below it with a crest reaching up
         if (x > -100 && x < W + 100 && peakY > -20 && peakY < H + v.maxHCss) {
           y = crestTop(p, v) - CONFIG.labelOffset;
@@ -109,22 +106,30 @@ export function createLabels(canvas, requestRender) {
       if (fits ? p.alpha < 1 : p.alpha > 0) animating = true;
 
       const a = p.alpha * zoomAlpha;
-      if (a > 0.003 && fits) shown.push({ p, x, y, a });
+      if (a > 0.003 && fits) shown.push({ p, x, y, a, peakY });
     }
 
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
-    ctx.fillStyle = fill;
-    ctx.shadowColor = shadow;
     ctx.shadowBlur = CONFIG.labelShadowBlur * v.ratio; // shadow sizes are in device px
     ctx.shadowOffsetY = 1 * v.ratio;
-    for (const { p, x, y, a } of shown) {
+    for (const { p, x, y, a, peakY } of shown) {
+      // Tilt shift blurs a label as much as the ridge its peak stands on (the shader's tiltBlur);
+      // the ridges' blur radius is two standard deviations, CSS blur() takes one
+      const blur = CONFIG.tiltShift ? 0.5 * CONFIG.tiltShiftStrength * tiltBlur(peakY / H) : 0;
+      ctx.filter = blur > 0.2 ? `blur(${blur * v.ratio}px)` : "none";
+      // Light text with a dark shadow on dark ground, dark text with a light shadow on light ground
+      // (mist can lighten the ground toward the top of the screen)
+      const dark = luminance(v.ground(y / H)) < 0.18; // where white and black text have equal contrast
+      ctx.fillStyle = dark ? "#ffffff" : "#141414";
+      ctx.shadowColor = dark ? "rgba(0, 0, 0, 0.85)" : "rgba(255, 255, 255, 0.9)";
       ctx.globalAlpha = a;
       ctx.font = font(p.fontSize);
       ctx.fillText(p.name, x, y);
     }
     ctx.globalAlpha = 1;
     ctx.shadowColor = "transparent";
+    ctx.filter = "none";
 
     if (animating) requestRender();
   }
@@ -167,6 +172,12 @@ function labelSize(rank) {
 const font = (size) => `400 ${size}px "${FONT_FAMILY}", ${FALLBACK}`;
 
 const overlaps = (a, b) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+
+/** Tilt-shift blur, 0–1, for a ridge at this share of the screen height (as in the shader). */
+function tiltBlur(yFrac) {
+  const d = Math.abs(yFrac - 0.5) * 2;
+  return smoothstep(CONFIG.tiltShiftDistance, CONFIG.tiltShiftDistance + Math.max(CONFIG.tiltShiftFalloff, 1e-3), d);
+}
 
 function smoothstep(a, b, x) {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));

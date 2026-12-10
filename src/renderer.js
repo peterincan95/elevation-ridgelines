@@ -1,5 +1,5 @@
 // WebGL2: holds the elevation mosaic and colormap textures and draws the ridgelines.
-import { VERTEX, FRAGMENT } from "./shaders.js";
+import { VERTEX, FRAGMENT, BLUR } from "./shaders.js";
 import { TILE } from "./tiles.js";
 
 export class Renderer {
@@ -9,13 +9,13 @@ export class Renderer {
     this.gl = gl;
     this.canvas = canvas;
     this.program = link(gl, VERTEX, FRAGMENT);
+    this.uniforms = uniformsOf(gl, this.program);
+    this.blurProgram = link(gl, VERTEX, BLUR);
+    this.blurUniforms = uniformsOf(gl, this.blurProgram);
     this.vao = gl.createVertexArray();
-    this.uniforms = {};
-    const count = gl.getProgramParameter(this.program, gl.ACTIVE_UNIFORMS);
-    for (let i = 0; i < count; i++) {
-      const { name } = gl.getActiveUniform(this.program, i);
-      this.uniforms[name] = gl.getUniformLocation(this.program, name);
-    }
+    // Tilt shift draws the scene into one target, blurs across into the other, then down to the canvas
+    this.targets = [makeTarget(gl), makeTarget(gl)];
+    this.targetSize = { w: 0, h: 0 };
     this.elevTex = makeTexture(gl);
     this.rampTex = makeTexture(gl);
     this.mosaic = { w: 0, h: 0 };
@@ -65,7 +65,18 @@ export class Renderer {
   draw(u) {
     const gl = this.gl;
     const U = this.uniforms;
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    const W = this.canvas.width;
+    const H = this.canvas.height;
+    const blur = u.blurPx >= 0.5;
+    if (blur && (this.targetSize.w !== W || this.targetSize.h !== H)) {
+      for (const t of this.targets) {
+        gl.bindTexture(gl.TEXTURE_2D, t.tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      }
+      this.targetSize = { w: W, h: H };
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, blur ? this.targets[0].fbo : null);
+    gl.viewport(0, 0, W, H);
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
     gl.activeTexture(gl.TEXTURE0);
@@ -96,8 +107,50 @@ export class Renderer {
     gl.uniform3f(U.uBg, u.bg[0], u.bg[1], u.bg[2]);
     gl.uniform1f(U.uShadowStrength, u.shadowStrength);
     gl.uniform1f(U.uShadowPx, u.shadowPx);
+    gl.uniform3f(U.uMist, u.mist[0], u.mist[1], u.mist[2]);
+    gl.uniform1f(U.uMistStrength, u.mistStrength);
+    gl.uniform1f(U.uMistCurve, Math.max(u.mistCurve, 0.05));
+    gl.uniform1f(U.uTiltFocus, u.tiltFocus);
+    gl.uniform1f(U.uTiltFalloff, u.tiltFalloff);
+    gl.uniform1f(U.uVignette, u.vignette);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (!blur) return;
+
+    const B = this.blurUniforms;
+    gl.useProgram(this.blurProgram);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(B.uSrc, 0);
+    gl.uniform1f(B.uMaxR, u.blurPx);
+    gl.bindTexture(gl.TEXTURE_2D, this.targets[0].tex);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.targets[1].fbo);
+    gl.uniform2f(B.uDir, 1, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindTexture(gl.TEXTURE_2D, this.targets[1].tex);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.uniform2f(B.uDir, 0, 1);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
+}
+
+function uniformsOf(gl, program) {
+  const out = {};
+  const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < count; i++) {
+    const { name } = gl.getActiveUniform(program, i);
+    out[name] = gl.getUniformLocation(program, name);
+  }
+  return out;
+}
+
+/** A colour texture with a framebuffer drawing into it; sized on first use. */
+function makeTarget(gl) {
+  const tex = makeTexture(gl);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  const fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return { tex, fbo };
 }
 
 function makeTexture(gl) {

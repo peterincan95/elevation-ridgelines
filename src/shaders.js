@@ -40,8 +40,26 @@ uniform bool uReverse;
 uniform vec3 uBg;
 uniform float uShadowStrength;
 uniform float uShadowPx;
+uniform vec3 uMist;           // mist colour
+uniform float uMistStrength;  // 0 turns mist off
+uniform float uMistCurve;     // over 1 keeps the lower screen clearer for longer
+uniform float uTiltFocus;     // sharp band half-height, as a share of half the screen
+uniform float uTiltFalloff;   // share of half the screen over which blur ramps up
+uniform float uVignette;      // 0–1 darkening at the corners; 0 turns it off
 
-out vec4 outColor;
+out vec4 outColor; // alpha: tilt-shift blur, 0–1, for the blur passes
+
+// Tilt-shift blur for a ridge with its baseline at screen y b: the whole ridge shares it
+float tiltBlur(float b) {
+  float d = abs(b - 0.5 * uRes.y) / (0.5 * uRes.y);
+  return smoothstep(uTiltFocus, uTiltFocus + max(uTiltFalloff, 1e-3), d);
+}
+
+// Mist for a ridge with its baseline at screen y b: the whole ridge shares it, none at the
+// bottom of the screen and thickening toward the top, so far ridges fade away
+float mistAt(float b) {
+  return uMistStrength * pow(clamp(1.0 - b / uRes.y, 0.0, 1.0), uMistCurve);
+}
 
 // Elevation along a row: cubic B-spline across x (smooth, like a smoothed line), linear in y.
 // Returns (elevation, land coverage of this pixel column).
@@ -80,6 +98,7 @@ void main() {
   vec3 color = vec3(0.0);
   float alpha = 0.0;
   float shadow = 0.0;
+  float blur = 0.0;
 
   for (int n = 0; n < 160; n++) {
     int k = kNear - n;
@@ -102,8 +121,11 @@ void main() {
       float t = pow(clamp(metres / uColorMax, 0.0, 1.0), uGamma);
       if (uReverse) t = 1.0 - t;
       vec3 c = texture(uRamp, vec2((t * (uRampTexels - 1.0) + 0.5) / uRampTexels, 0.5)).rgb;
+      // Shade, then mist over it, so shadows fade into the mist with their ridge
       c *= 1.0 - uShadowStrength * shadow;
+      c = mix(c, uMist, mistAt(b));
       color += (1.0 - alpha) * cover * c;
+      blur += (1.0 - alpha) * cover * tiltBlur(b);
       alpha += (1.0 - alpha) * cover;
       if (alpha > 0.995) break;
     }
@@ -117,5 +139,48 @@ void main() {
   }
 
   // Shade the background like the rows, so a row's base and the background stay the same colour in shadow too
-  outColor = vec4(color + (1.0 - alpha) * uBg * (1.0 - uShadowStrength * shadow), 1.0);
+  // The ground between rows takes the mist of the screen height it shows at, so row bases still melt into it
+  vec3 bg = mix(uBg * (1.0 - uShadowStrength * shadow), uMist, mistAt(py));
+  // Vignette: darkens toward the edges, most in the corners (1 at a corner, 0 in the middle)
+  vec2 q = (vec2(px, py) - 0.5 * uRes) / (0.5 * uRes);
+  float vig = 1.0 - uVignette * smoothstep(0.35, 1.0, length(q) / sqrt(2.0));
+  outColor = vec4((color + (1.0 - alpha) * bg) * vig, blur + (1.0 - alpha) * tiltBlur(py));
+}`;
+
+/*
+ * Tilt shift: one direction of a separable blur whose radius varies per pixel (the scene's alpha).
+ * Each sample spreads by its own radius (scatter as gather), so a blurred ridge in front softens
+ * over sharp ground behind it while sharp detail never smears into blurred ridges.
+ */
+export const BLUR = /* glsl */ `#version 300 es
+precision highp float;
+
+uniform sampler2D uSrc;
+uniform vec2 uDir;     // (1, 0) or (0, 1)
+uniform float uMaxR;   // device px of blur where alpha is 1
+
+out vec4 outColor;
+
+const int TAPS = 16;
+
+void main() {
+  vec2 res = vec2(textureSize(uSrc, 0));
+  vec2 uv = gl_FragCoord.xy / res;
+  vec4 c0 = texture(uSrc, uv);
+  float s0 = max(0.5 * c0.a * uMaxR, 0.5);
+  vec3 sum = c0.rgb / s0;
+  float wsum = 1.0 / s0;
+  float stepPx = max(uMaxR / float(TAPS), 1.0);
+  for (int i = 1; i <= TAPS; i++) {
+    float d = float(i) * stepPx;
+    if (d > uMaxR) break;
+    for (int side = -1; side <= 1; side += 2) {
+      vec4 c = texture(uSrc, uv + float(side) * d * uDir / res);
+      float s = max(0.5 * c.a * uMaxR, 0.5);
+      float w = exp(-0.5 * (d / s) * (d / s)) / s;
+      sum += c.rgb * w;
+      wsum += w;
+    }
+  }
+  outColor = vec4(sum / wsum, c0.a); // keep this pixel's radius for the next direction
 }`;

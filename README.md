@@ -30,7 +30,14 @@ The dev editor is a local linked package (`../carto-dev-editor`). Only the dev s
 
 - **Motion:** dragging follows the pointer exactly. Letting go keeps the map gliding at the release speed, slowing exponentially (`panInertia`). Wheel and double-click zooms set a target that the zoom eases toward about the cursor (`zoomSmoothing`); wheel steps add to a zoom already under way. On touch, all fingers act as one gesture: the map pans with their midpoint and pinch-zooms with their spread, and lifting or adding a finger never makes it jump. Double tap zooms in, two-finger tap zooms out.
 
-- **Labels** (`src/labels.js`) name the mountains in `src/peaks.json` on a 2D canvas over the map. Each label hovers `labelOffset` px above the highest crest the ridgelines draw near its peak, worked out from the same elevations and height formula as the shader, so it rides up and down with the rows and the dynamic scale. Peaks appear by rank, fading in as you zoom (rank 1 from `labelZoomStart`, each later rank `labelZoomPerRank` levels after). They claim space in rank order, so a label that would collide with one already placed fades out until there's room. Text is white with a dark shadow when the ramp's lowest colour is dark, and inverted when it's light.
+- **Labels** (`src/labels.js`) name the mountains in `src/peaks.json` on a 2D canvas over the map. Each label hovers `labelOffset` px above the highest crest the ridgelines draw near its peak, worked out from the same elevations and height formula as the shader, so it rides up and down with the rows and the dynamic scale. Peaks appear by rank, fading in as you zoom (rank 1 from `labelZoomStart`, each later rank `labelZoomPerRank` levels after). They claim space in rank order, so a label that would collide with one already placed fades out until there's room. Text is white with a dark shadow when the ground behind it (the ramp's lowest colour, under any mist) is dark, and inverted when it's light.
+
+- **Effects** (the settings menu, `src/settings.js`), all off by default:
+  - *Mist* covers each ridge evenly, more the higher its baseline sits on screen, so far ridges fade into `mistColor`. It's applied over the shadows, and the ground between rows takes the mist of its own height, so row bases still melt into it. `mistCurve` sets how it builds up the screen.
+  - *Tilt shift* gives each ridge one blur amount, set by how far its baseline is from the middle of the screen (`tiltShiftDistance`, ramping up over `tiltShiftFalloff`). The scene is drawn to a texture with the blur amount in alpha, then blurred across and down; each sample spreads by its own radius, so a blurred ridge in front softens over sharp ground but sharp detail never smears into blurred ridges. Labels blur with the ridge their peak stands on.
+  - *Vignette* darkens toward the corners.
+
+- **Capture:** the camera button draws a frame and copies it at once (the WebGL buffer is only readable in the task that drew it), adds the labels and the credits, and downloads a PNG at device resolution named after the view's position.
 
 ## Debugging
 
@@ -69,13 +76,14 @@ The labels use Varela Round (SIL Open Font License), bundled from the `@fontsour
 ```
 src/main.js        view, interaction, frame loop, mosaic upkeep, dev-editor registration
 src/tiles.js       tile fetch, decode, cache, stand-ins
-src/renderer.js    WebGL2 setup, textures, uniforms
-src/shaders.js     the ridgeline fragment shader
+src/renderer.js    WebGL2 setup, textures, uniforms, tilt-shift passes
+src/shaders.js     the ridgeline fragment shader and the tilt-shift blur
 src/controls.js    colour ramp swatch and list
+src/settings.js    settings menu: mist, tilt shift, vignette
 src/labels.js      mountain labels: placement over crests, zoom fade, collisions
 src/peaks.json     generated peak data
 src/config.js      every tunable value
-src/strings.js     all copy (placeholders)
+src/strings.js     all copy
 src/colormaps.js   generated colormap data
 scripts/build-colormaps.py
 scripts/build-peaks.py

@@ -57,4 +57,16 @@ export const CONFIG = {
   // Shading
   shadowStrength: 0.55, // 0–1 darkening cast just above each ridge onto the rows behind
   shadowSize: 5, // CSS px
+
+  // Mist and tilt shift (the settings menu writes these)
+  mist: false,
+  mistStrength: 0.6, // 0–1: how much mist covers the ridges at the top of the screen; none at the bottom
+  mistColor: "#dce3e8",
+  mistCurve: 1.5, // how mist builds up the screen: 1 is even, over 1 keeps the lower screen clearer for longer
+  tiltShift: false,
+  tiltShiftStrength: 6, // CSS px of blur on the ridges farthest from the middle of the screen
+  tiltShiftDistance: 0.3, // 0–1: half-height of the sharp band in the middle, as a share of half the screen
+  tiltShiftFalloff: 0.5, // share of half the screen over which the blur builds up past that band
+  vignette: false,
+  vignetteStrength: 0.5, // 0–1: how much the corners darken
 };

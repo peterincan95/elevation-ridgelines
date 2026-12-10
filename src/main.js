@@ -5,6 +5,7 @@ import { COLORMAPS } from "./colormaps.js";
 import { TileStore, TILE } from "./tiles.js";
 import { Renderer } from "./renderer.js";
 import { buildControls } from "./controls.js";
+import { buildSettings } from "./settings.js";
 import { createLabels } from "./labels.js";
 
 const MAX_ELEVATION = 8900; // metres; sets how far below a pixel to look for rows that reach it
@@ -32,6 +33,7 @@ let rampReverse = null;
 let background = "#000000";
 
 const controls = buildControls(document.getElementById("ramp-picker"), requestRender);
+const settings = buildSettings(document.getElementById("settings"), requestRender);
 const labels = createLabels(document.getElementById("labels"), requestRender);
 const labelsToggle = document.getElementById("labels-toggle");
 labelsToggle.addEventListener("change", () => {
@@ -39,12 +41,18 @@ labelsToggle.addEventListener("change", () => {
   requestRender();
 });
 
+const captureButton = document.getElementById("capture");
+captureButton.addEventListener("click", capture);
+
 function applyStrings() {
   document.title = STRINGS.pageTitle;
+  captureButton.setAttribute("aria-label", STRINGS.capture.label);
+  captureButton.title = STRINGS.capture.label;
   labelsToggle.nextElementSibling.textContent = STRINGS.labelsToggle;
   labelsToggle.checked = CONFIG.labels;
   renderCredits();
   controls.refresh();
+  settings.refresh();
 }
 
 /** The byline on its own line, then the data credits and the linked inspiration credit. */
@@ -387,6 +395,13 @@ function frame() {
     bg: hexToRgb(background),
     shadowStrength: CONFIG.shadowStrength,
     shadowPx: CONFIG.shadowSize * ratio,
+    mist: hexToRgb(CONFIG.mistColor),
+    mistStrength: CONFIG.mist ? CONFIG.mistStrength : 0,
+    mistCurve: CONFIG.mistCurve,
+    blurPx: CONFIG.tiltShift ? CONFIG.tiltShiftStrength * ratio : 0,
+    tiltFocus: CONFIG.tiltShiftDistance,
+    tiltFalloff: CONFIG.tiltShiftFalloff,
+    vignette: CONFIG.vignette ? CONFIG.vignetteStrength : 0,
   });
 
   labels.draw({
@@ -402,7 +417,7 @@ function frame() {
     floor: sc.floor,
     maxM,
     maxHCss: maxH / ratio,
-    background: hexToRgb(background),
+    ground: groundColor,
     sample: sampleElevation,
   });
 }
@@ -626,6 +641,94 @@ function updateRamp() {
   controls.refresh();
 }
 
+/** The colour between ridges at a screen height (0 top, 1 bottom): the background, under any mist (as in the shader). */
+function groundColor(yFrac) {
+  const bg = hexToRgb(background);
+  if (!CONFIG.mist) return bg;
+  const mist = hexToRgb(CONFIG.mistColor);
+  const m = CONFIG.mistStrength * Math.min(Math.max(1 - yFrac, 0), 1) ** Math.max(CONFIG.mistCurve, 0.05);
+  return bg.map((c, i) => c + (mist[i] - c) * m);
+}
+
+/**
+ * Save the current view as a PNG at device resolution: the ridgelines and any labels, no UI.
+ * The WebGL buffer is only readable in the task that drew it, so draw now and copy it at once.
+ */
+function capture() {
+  if (!renderer || !deviceSize.w) return;
+  frame();
+  const out = document.createElement("canvas");
+  out.width = canvas.width;
+  out.height = canvas.height;
+  const ctx = out.getContext("2d");
+  ctx.drawImage(canvas, 0, 0);
+  if (CONFIG.labels) ctx.drawImage(document.getElementById("labels"), 0, 0);
+  drawCredits(ctx, canvas.width / canvas.clientWidth);
+  const lon = view.cx * 360 - 180;
+  const lat = (Math.atan(Math.sinh(Math.PI * (1 - 2 * view.cy))) * 180) / Math.PI;
+  const name = `${STRINGS.capture.fileName}_${lat.toFixed(3)}_${lon.toFixed(3)}_z${view.zoom.toFixed(1)}.png`;
+  out.toBlob((blob) => {
+    if (!blob) return;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }, "image/png");
+}
+
+/**
+ * The credits as the page shows them (bottom left, byline above the rest), drawn into a capture.
+ * Takes the box's look from its CSS and wraps the text to the width it has on screen.
+ */
+function drawCredits(ctx, ratio) {
+  const el = document.getElementById("attribution");
+  const css = getComputedStyle(el);
+  const byline = getComputedStyle(el.querySelector(".byline"));
+  const size = parseFloat(css.fontSize);
+  const lineH = parseFloat(css.lineHeight) || size * 1.4;
+  const padX = parseFloat(css.paddingLeft);
+  const padY = parseFloat(css.paddingTop);
+  const box = el.getBoundingClientRect();
+  const c = STRINGS.credits;
+
+  ctx.save();
+  ctx.scale(ratio, ratio);
+  ctx.font = `${css.fontWeight} ${size}px ${css.fontFamily}`;
+  const maxW = box.width - 2 * padX;
+  const lines = [{ text: c.byline, color: byline.color }];
+  for (const text of wrap(ctx, `${c.data} ${c.inspired}`, maxW)) lines.push({ text, color: css.color });
+  const w = Math.max(...lines.map((l) => ctx.measureText(l.text).width)) + 2 * padX;
+  const h = lines.length * lineH + 2 * padY;
+  const x = box.left;
+  const y = box.bottom - h;
+  ctx.fillStyle = css.backgroundColor;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, parseFloat(css.borderTopLeftRadius) || 0);
+  ctx.fill();
+  ctx.textBaseline = "middle";
+  lines.forEach((l, i) => {
+    ctx.fillStyle = l.color;
+    ctx.fillText(l.text, x + padX, y + padY + (i + 0.5) * lineH);
+  });
+  ctx.restore();
+}
+
+/** Split text into lines no wider than maxW at the context's font. */
+function wrap(ctx, text, maxW) {
+  const lines = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && ctx.measureText(next).width > maxW) {
+      lines.push(line);
+      line = word;
+    } else line = next;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
 function smoothstep(a, b, x) {
   const t = Math.min(1, Math.max(0, (x - a) / Math.max(b - a, 1e-6)));
   return t * t * (3 - 2 * t);
@@ -715,6 +818,13 @@ if (import.meta.env.DEV) {
         "CONFIG.labelOffset": { min: -10, max: 30, step: 1 },
         "CONFIG.labelPadding": { min: 0, max: 30, step: 1 },
         "CONFIG.labelShadowBlur": { min: 0, max: 12, step: 0.5 },
+        "CONFIG.mistStrength": { min: 0, max: 1, step: 0.01 },
+        "CONFIG.mistColor": { type: "color" },
+        "CONFIG.mistCurve": { min: 0.25, max: 4, step: 0.05 },
+        "CONFIG.tiltShiftStrength": { min: 0.5, max: 16, step: 0.5 },
+        "CONFIG.tiltShiftDistance": { min: 0, max: 0.9, step: 0.01 },
+        "CONFIG.tiltShiftFalloff": { min: 0.05, max: 1.5, step: 0.05 },
+        "CONFIG.vignetteStrength": { min: 0, max: 1, step: 0.01 },
       },
     });
   });
