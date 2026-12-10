@@ -678,8 +678,9 @@ function capture() {
 }
 
 /**
- * The credits as the page shows them (bottom left, byline above the rest), drawn into a capture.
- * Takes the box's look from its CSS and wraps the text to the width it has on screen.
+ * The capture credits (STRINGS.capture.credits), drawn where and as the page's credits box shows:
+ * bottom left, first line in the byline's colour. Takes the box's look from its CSS and wraps the
+ * text to the width the box has on screen.
  */
 function drawCredits(ctx, ratio) {
   const el = document.getElementById("attribution");
@@ -690,14 +691,14 @@ function drawCredits(ctx, ratio) {
   const padX = parseFloat(css.paddingLeft);
   const padY = parseFloat(css.paddingTop);
   const box = el.getBoundingClientRect();
-  const c = STRINGS.credits;
 
   ctx.save();
   ctx.scale(ratio, ratio);
   ctx.font = `${css.fontWeight} ${size}px ${css.fontFamily}`;
   const maxW = box.width - 2 * padX;
-  const lines = [{ text: c.byline, color: byline.color }];
-  for (const text of wrap(ctx, `${c.data} ${c.inspired}`, maxW)) lines.push({ text, color: css.color });
+  const lines = STRINGS.capture.credits.flatMap((para, i) =>
+    wrap(ctx, para, maxW).map((text) => ({ text, color: i === 0 ? byline.color : css.color })),
+  );
   const w = Math.max(...lines.map((l) => ctx.measureText(l.text).width)) + 2 * padX;
   const h = lines.length * lineH + 2 * padY;
   const x = box.left;

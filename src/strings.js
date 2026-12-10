@@ -20,6 +20,11 @@ export const STRINGS = {
   capture: {
     label: "Save image", // the camera button's accessible name and tooltip
     fileName: "elevation-ridgelines", // the saved image's name, before the view's position and .png
+    // The credits drawn into saved images, in place of the page's: the first line styled like the byline
+    credits: [
+      "Generated with Elevation Ridgelines.",
+      "Elevation Data: Terrain Tiles on AWS (SRTM, GMTED2010, ETOPO1, 3DEP, EU-DEM and others)",
+    ],
   },
   colormapTypes: {
     sequential: "Sequential",

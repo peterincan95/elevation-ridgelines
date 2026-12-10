@@ -37,7 +37,7 @@ The dev editor is a local linked package (`../carto-dev-editor`). Only the dev s
   - *Tilt shift* gives each ridge one blur amount, set by how far its baseline is from the middle of the screen (`tiltShiftDistance`, ramping up over `tiltShiftFalloff`). The scene is drawn to a texture with the blur amount in alpha, then blurred across and down; each sample spreads by its own radius, so a blurred ridge in front softens over sharp ground but sharp detail never smears into blurred ridges. Labels blur with the ridge their peak stands on.
   - *Vignette* darkens toward the corners.
 
-- **Capture:** the camera button draws a frame and copies it at once (the WebGL buffer is only readable in the task that drew it), adds the labels and the credits, and downloads a PNG at device resolution named after the view's position.
+- **Capture:** the camera button draws a frame and copies it at once (the WebGL buffer is only readable in the task that drew it), adds the labels and its own credits (`STRINGS.capture.credits`), and downloads a PNG at device resolution named after the view's position.
 
 ## Debugging
 
