@@ -8,12 +8,14 @@ export const STRINGS = {
   labelsToggle: "Labels", // the checkbox that shows or hides the mountain labels
   settings: {
     label: "Settings", // the settings button's accessible name and tooltip, and the menu's name
+    lineDensity: "Line density", // slider: how close together the rows are
+    ridgeHeight: "Ridge height", // slider: how tall the ridges rise
     mist: "Mist", // switch
     mistStrength: "Mist strength", // slider
     mistColor: "Mist color", // colour picker
     tiltShift: "Tilt shift", // switch
     tiltShiftStrength: "Blur strength", // slider: how much the far ridges blur
-    tiltShiftDistance: "Focus distance", // slider: how tall the sharp band in the middle is
+    tiltShiftDistance: "Focus width", // slider: how tall the sharp band in the middle is
     vignette: "Vignette", // switch
     vignetteStrength: "Vignette strength", // slider: how much the corners darken
   },

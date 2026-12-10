@@ -45,7 +45,7 @@ In dev, the console has `__ridgelines`: `go(lon, lat, zoom)` jumps there, `CONFI
 
 ## Colormaps
 
-`src/colormaps.js` is generated from [cmocean](https://matplotlib.org/cmocean/) and [Scientific colour maps](https://www.fabiocrameri.ch/colourmaps/) (both MIT), 64 stops each, leaving out cyclic and categorical maps. To rebuild:
+`src/colormaps.js` is generated from [cmocean](https://matplotlib.org/cmocean/) and [Scientific colour maps](https://www.fabiocrameri.ch/colourmaps/) (both MIT), 64 stops each, leaving out cyclic and categorical maps. Neither licence asks for an on-screen credit, only that the copyright and licence notice go with copies: it heads `src/colormaps.js` and, with the Varela Round licence, is served as `public/third-party-notices.txt` (the build strips comments). Both projects welcome citations: Thyng et al. (2016), *True colors of oceanography*, Oceanography 29(3); Crameri (2018), Scientific colour maps, Zenodo, doi:10.5281/zenodo.1243862. To rebuild:
 
 ```powershell
 python -m pip install --target $env:TEMP\cmpkgs --no-deps cmocean cmcrameri

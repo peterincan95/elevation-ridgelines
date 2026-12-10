@@ -77,11 +77,12 @@ export function buildControls(root, onChange) {
     if (!root.contains(e.target)) close(false);
   }
 
+  // Picking a ramp keeps the list open, so ramps can be compared; Escape, the swatch or a click outside closes it
   function choose(opt) {
     CONFIG.colormap = opt.dataset.id;
     refresh();
     onChange();
-    close();
+    opt.focus({ preventScroll: true });
   }
 
   swatch.addEventListener("click", () => (popover.hidden ? open() : close()));

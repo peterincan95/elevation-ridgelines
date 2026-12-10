@@ -49,6 +49,7 @@ body {
   position: fixed;
   top: 16px;
   right: 16px;
+  z-index: 1; /* open menus cover the camera button in short windows */
   display: flex;
   gap: 8px;
 }
@@ -89,6 +90,9 @@ body {
   top: calc(100% + 8px);
   right: 0;
   width: 248px;
+  max-height: calc(100vh - 60px); /* scrolls rather than running off short screens */
+  overflow-y: auto;
+  scrollbar-width: thin;
   background: var(--panel-solid);
   border: 1px solid var(--panel-border);
   border-radius: var(--radius);
@@ -101,6 +105,11 @@ body {
 
 .settings-group {
   padding: 2px 0 8px;
+}
+
+/* A group with no switch on top needs the room the switch row would have given it */
+.settings-group:not(:has(.switch-row)) {
+  padding-top: 8px;
 }
 
 .settings-group + .settings-group {
