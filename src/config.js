@@ -8,9 +8,9 @@ export const CONFIG = {
 
   // View
   initialView: {
-    lon: 0,  // degrees
-    lat: 0,  // degrees
-    zoom: 3,
+    lon: 7, // degrees, screen centre
+    lat: 40, // degrees, screen centre
+    lonSpan: 360, // degrees of longitude across the screen; tall screens show less, so the map still fills them
   },
   minZoom: 0.5,
   maxZoom: 16,
@@ -48,7 +48,7 @@ export const CONFIG = {
   labelShadowBlur: 4, // CSS px
 
   // Colour
-  colormap: "cmocean/haline",
+  colormap: "cmocean/solar",
   reverseColormap: false,
   colorMaxElevation: 5000, // metres at the top of the ramp
   colorGamma: 1,   // under 1 brings more colour to low ground

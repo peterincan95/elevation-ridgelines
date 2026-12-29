@@ -11,7 +11,7 @@ import { createLabels } from "./labels.js";
 const MAX_ELEVATION = 8900; // metres; sets how far below a pixel to look for rows that reach it
 
 const canvas = document.getElementById("map");
-const view = { ...lonLatToWorld(CONFIG.initialView.lon, CONFIG.initialView.lat), zoom: CONFIG.initialView.zoom };
+const view = initialView();
 
 let renderer;
 try {
@@ -81,6 +81,15 @@ applyStrings();
 function lonLatToWorld(lon, lat) {
   const s = Math.sin((Math.max(-85, Math.min(85, lat)) * Math.PI) / 180);
   return { cx: (lon + 180) / 360, cy: 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI) };
+}
+
+/** The starting view: lonSpan across the screen, zoomed in further if the map would end before the screen does. */
+function initialView() {
+  const { lon, lat, lonSpan } = CONFIG.initialView;
+  const { cx, cy } = lonLatToWorld(lon, lat);
+  const worldPx = Math.max((innerWidth * 360) / lonSpan, innerHeight / (2 * Math.min(cy, 1 - cy)));
+  const zoom = Math.min(CONFIG.maxZoom, Math.max(CONFIG.minZoom, Math.log2(worldPx / TILE)));
+  return { cx, cy, zoom };
 }
 
 const cssScale = () => TILE * 2 ** view.zoom; // CSS px per world unit
